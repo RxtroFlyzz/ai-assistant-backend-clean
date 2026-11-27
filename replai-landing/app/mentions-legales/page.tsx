@@ -14,7 +14,7 @@ const sections: LegalSection[] = [
       [
         "Gianluca Ferlin, entrepreneur individuel (EI), exerçant sous le nom commercial « Replai »",
         "Adresse : 15 allée des Érables, 78670 Villennes-sur-Seine, France",
-        "SIRET : en cours d'attribution (entreprise en cours d'immatriculation)",
+        "SIREN : 133 466 300 (immatriculation au Registre national des entreprises en cours)",
         "TVA non applicable, art. 293 B du code général des impôts",
         "Email : contact@aireply.fr",
         "Téléphone : +33 7 82 97 77 46",
