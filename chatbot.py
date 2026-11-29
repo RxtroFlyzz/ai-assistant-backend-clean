@@ -1001,6 +1001,11 @@ SOCIAL_RE = re.compile(r"href=[\"'](https?://(?:www\.)?(instagram\.com|tiktok\.c
 POLICY_PAGES = [("Livraison", "/policies/shipping-policy"), ("Retours et remboursements", "/policies/refund-policy")]
 # Guide des tailles : lien trouve sur la page d'accueil, sinon adresses courantes
 SIZE_LINK_RE = re.compile(r"href=[\"']([^\"'#]*(?:guide[-_]?(?:des[-_]?)?tailles?|size[-_]?(?:guide|chart)|tailles|sizing)[^\"'#]*)[\"']", re.I)
+# Page "a propos" / histoire de la marque : lien de la page d'accueil, sinon adresses courantes
+ABOUT_LINK_RE = re.compile(r"href=[\"']([^\"'#?]*/pages/[^\"'#?]*(?:about|a-propos|apropos|notre-histoire|our-story|histoire|"
+                           r"qui-sommes-nous|story|marque|brand|fondat|founder|manifest)[^\"'#?]*)[\"']", re.I)
+ABOUT_PATHS = ["/pages/about", "/pages/about-us", "/pages/a-propos", "/pages/notre-histoire", "/pages/our-story",
+               "/pages/qui-sommes-nous", "/pages/histoire"]
 SIZE_GUIDE_PATHS = ["/pages/guide-des-tailles", "/pages/size-guide", "/pages/guide-tailles", "/pages/size-chart",
                     "/guide-des-tailles", "/size-guide"]
 
@@ -1070,7 +1075,27 @@ def build_site_info(shop_url: str) -> str:
     guide = size_guide_text(shop_url, home)
     if guide:
         parts.append("GUIDE DES TAILLES DE LA BOUTIQUE : " + guide)
-    return "\n".join(parts)[:9500]
+    about = about_text(shop_url, home)
+    if about:
+        parts.append("A PROPOS DE LA MARQUE (page du site : histoire, fondateurs, valeurs) : " + about)
+    return "\n".join(parts)[:11000]
+
+
+def about_text(shop_url: str, home: str) -> str:
+    candidates = []
+    for href in ABOUT_LINK_RE.findall(home or ""):
+        url = href if href.startswith("http") else shop_url + "/" + href.lstrip("/")
+        if _host(url) == _host(shop_url) and url not in candidates:
+            candidates.append(url)
+    candidates += [shop_url + p for p in ABOUT_PATHS if shop_url + p not in candidates]
+    for url in candidates[:6]:
+        try:
+            t = main_content(_fetch(url, timeout=3.0))
+            if len(t) > 120:
+                return t[:1500]
+        except Exception:
+            pass
+    return ""
 
 
 def size_guide_text(shop_url: str, home: str) -> str:
@@ -2453,6 +2478,10 @@ def chat(msg: ChatRequest, db: Session = Depends(get_db)):
         base_prompt = c.system_prompt
     else:
         base_prompt = "Tu es un assistant virtuel professionnel."
+    if c and (c.business_name or shop_url):
+        # L'assistant sait toujours pour quelle marque et sur quel site il travaille
+        base_prompt = ("IDENTITE : tu es l'assistant de la marque \"" + (c.business_name or _host(shop_url)) + "\""
+                       + (" (site " + _host(shop_url) + ")" if shop_url else "") + ".\n\n" + base_prompt)
 
     catalog = get_catalog(shop_url) if shop_url else EMPTY_CATALOG
     if catalog["text"]:
@@ -2558,7 +2587,7 @@ COMMENT REPONDRE
 1. Reponds d'abord a la question, en 1 a 3 phrases courtes. Une idee par phrase. Pas de longue phrase avec plein de "et" et de "donc".
 2. Ne reformule pas la question, pas de compliments ni de formules toutes faites ("excellent choix", "silhouette elancee", "profite de sa belle matiere", "n'hesite pas").
 3. Reponds dans la langue du dernier message du visiteur. S'il tutoie, tutoie ; sinon vouvoie.
-4. Utilise uniquement les informations de ce prompt. Si l'information n'y est pas, ne l'invente pas et n'affirme pas non plus que la chose n'existe pas (ex : un code promo) : dis simplement que tu n'as pas cette information et propose de transmettre la question a l'equipe (regle 7). En cas de contradiction, les conditions officielles (livraison, retours) priment sur le reste du site.
+4. Utilise uniquement les informations de ce prompt. Si l'information n'y est pas, ne l'invente pas et n'affirme pas non plus que la chose n'existe pas (ex : un code promo) : dis simplement que tu n'as pas cette information et propose de transmettre la question a l'equipe (regle 7). Question sur la marque elle-meme (fondateur, histoire, origine, valeurs, ou sommes-nous) : reponds avec ce que dit le site ; si ce n'est pas dit, presente d'abord la marque en une phrase avec ce que tu sais (son nom, ce qu'elle propose), puis propose de transmettre. Ne reponds jamais seulement "je n'ai pas cette information". En cas de contradiction, les conditions officielles (livraison, retours) priment sur le reste du site.
 5. Si la question est vague ou peut vouloir dire plusieurs choses, pose UNE question courte pour preciser plutot que de deviner (ex : %VAGUE%).
 6. %SCOPE%
 7. Faire recontacter le visiteur par l'equipe (des humains). C'est possible depuis ce chat : il suffit que le visiteur ecrive ici son prenom et son numero de telephone ou son email, ils sont alors envoyes automatiquement a l'equipe.
