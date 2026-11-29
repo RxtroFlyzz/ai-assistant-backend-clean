@@ -380,7 +380,7 @@ def send_human_email(conv_id: str, contact_info: str, client_obj: Client, contex
         if visitor_email:
             subject = "Votre demande à " + (shop or "notre boutique")
         else:
-            subject = "Client à rappeler" + (" - " + shop if shop else "")
+            subject = "Client à rappeler par téléphone" + (" - " + shop if shop else "")
         if topic:
             subject += " - " + topic
         try:
@@ -392,8 +392,12 @@ def send_human_email(conv_id: str, contact_info: str, client_obj: Client, contex
         intro = ("Demande envoyée depuis l'assistant du site" + (" " + shop_html if shop else "")
                  + ", le " + when + ".")
         tip = ("<p style='color:#666;font-size:13px'>Répondre à cet email écrit directement "
-               "à l'adresse ci-dessus.</p>") if visitor_email else \
-              "<p style='color:#666;font-size:13px'>Pas d'email laissé : à rappeler au numéro ci-dessus.</p>"
+               "à l'adresse ci-dessus.</p>") if visitor_email else ""
+        # Sans email du client, "Repondre" ne peut pas l'atteindre : on le dit tout en haut.
+        warn = "" if visitor_email else (
+            "<div style='background:#fff4e5;border:1px solid #f5c26b;border-radius:8px;padding:10px 14px;margin:0 0 14px'>"
+            "<strong>Ce client n'a pas laissé d'email.</strong> Appelez-le ou envoyez-lui un SMS au numéro "
+            "ci-dessous : répondre à cet email ne le contactera pas.</div>")
         params = {
             "from": MAIL_FROM,
             "to": [client_obj.client_email],
@@ -401,6 +405,7 @@ def send_human_email(conv_id: str, contact_info: str, client_obj: Client, contex
             "html": (
                 "<div style='font-family:Arial,sans-serif;max-width:600px;color:#222'>"
                 "<h2 style='color:#4f46e5;font-size:20px'>" + (("Votre demande à " + shop_html) if (visitor_email and shop) else ("Votre demande" if visitor_email else "Client à rappeler")) + "</h2>"
+                + warn +
                 "<p style='color:#555'>" + intro + "</p>"
                 + asked_html +
                 "<p><strong>Coordonnées :</strong> "
@@ -416,6 +421,8 @@ def send_human_email(conv_id: str, contact_info: str, client_obj: Client, contex
         }
         if visitor_email:      # "Repondre" ecrit directement au visiteur
             params["reply_to"] = visitor_email.group(0).strip(".,;:!?")
+        else:                  # sinon une reponse arrive chez Replai au lieu de se perdre
+            params["reply_to"] = MAIL_REPLY_TO
         email = resend.Emails.send(params)
         print("EMAIL SENT:", email['id'])
     except Exception as e:
