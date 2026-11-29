@@ -1430,6 +1430,129 @@ def catalog_preview(token: str, superadmin_password: str, refresh: bool = False,
     return {"shop_url": shop_url, "chars": len(catalog), "catalog": catalog}
 
 
+# ── Demos instantanees (outil interne) ────────────────────────────────────────
+# Page /superadmin : on colle l'adresse d'une boutique, la demo est prete en quelques
+# secondes (catalogue lu, couleurs de la boutique, lien a envoyer au prospect).
+SUPERADMIN_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "superadmin.html")
+DEMO_PAGE_URL = os.getenv("DEMO_PAGE_URL", "https://aireply.fr/demo")
+DEMO_ALERT_EMAIL = os.getenv("DEMO_ALERT_EMAIL", "contact@aireply.fr")
+DEMO_WELCOME = "Bonjour ! Une question sur un produit, une taille ou la livraison ? Je suis là pour vous aider."
+DEMO_PROMPT = (
+    "Tu es l'assistant de la boutique en ligne {NAME} ({URL}). Tu aides les visiteurs a choisir un produit, "
+    "a trouver la bonne taille ou la bonne reference, et a commander.\n"
+    "Pour les produits, prix et stocks, appuie-toi uniquement sur le catalogue fourni : ne cite jamais un produit, "
+    "une taille ou un prix qui n'y figure pas.\n"
+    "Pour la livraison, les retours ou toute information absente du catalogue, ne l'invente jamais : renvoie vers "
+    "{URL}/policies/shipping-policy ou {URL}/policies/refund-policy, ou propose de mettre le visiteur en relation "
+    "avec l'equipe.\n"
+    "Si une taille est epuisee, propose une autre taille disponible ou un produit similaire disponible.\n"
+    "Vouvoie le visiteur, sois chaleureux et concis, et donne le lien de la fiche produit quand c'est utile."
+)
+
+
+class CreateDemoRequest(BaseModel):
+    superadmin_password: str
+    business_name: str
+    shop_url: str
+    alert_email: Optional[str] = None
+
+
+def _slug(name: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+    return (s or "demo")[:30]
+
+
+def _demo_link(token: str, name: str) -> str:
+    from urllib.parse import quote
+    return DEMO_PAGE_URL + "?token=" + quote(token) + "&name=" + quote(name or "")
+
+
+@app.get("/superadmin", response_class=HTMLResponse)
+def superadmin_page():
+    with open(SUPERADMIN_HTML_PATH, encoding="utf-8") as f:
+        return HTMLResponse(content=f.read(), headers={"X-Robots-Tag": "noindex, nofollow"})
+
+
+@app.post("/superadmin/create-demo")
+def create_demo(req: CreateDemoRequest, db: Session = Depends(get_db)):
+    """Cree une demo complete en un appel : client, consignes, couleurs, catalogue."""
+    if req.superadmin_password != SUPERADMIN_PASSWORD:
+        raise HTTPException(status_code=401, detail="Non autorise")
+    name = (req.business_name or "").strip()[:60]
+    shop_url = normalize_shop_url(req.shop_url or "")
+    if shop_url:          # une adresse de page produit colle telle quelle -> la boutique
+        from urllib.parse import urlsplit
+        parts = urlsplit(shop_url)
+        shop_url = (parts.scheme or "https") + "://" + parts.netloc.lower() if parts.netloc else ""
+    if not name or not shop_url:
+        raise HTTPException(status_code=400, detail="Nom de la marque et adresse de la boutique obligatoires")
+    alert = (req.alert_email or "").strip() or DEMO_ALERT_EMAIL
+    if not EMAIL_RE.fullmatch(alert):
+        raise HTTPException(status_code=400, detail="Email des alertes invalide")
+
+    token = _slug(name) + "_" + uuid.uuid4().hex[:6]
+    password = uuid.uuid4().hex[:10]
+    c = Client(token=token, business_name=name, admin_password=password, client_email=alert)
+    c.system_prompt = DEMO_PROMPT.replace("{NAME}", name).replace("{URL}", shop_url)
+    db.add(c)
+    db.commit()
+    set_shop_url(token, shop_url, db)
+
+    warnings = []
+    cfg = {"assistant_name": "Assistant " + name, "welcome": DEMO_WELCOME, "demo": "1"}
+    try:
+        found = detect_shop_theme(shop_url)
+        cfg["mode"] = found.get("mode") or "light"
+        if found.get("color"):
+            cfg["color"] = found["color"]
+        else:
+            warnings.append("Couleur de la boutique non trouvée : couleur Replai par défaut.")
+    except Exception as e:
+        warnings.append("Site injoignable pour les couleurs (%s)." % str(e)[:80])
+    set_widget_config(token, cfg, db)
+
+    products, platform = 0, ""
+    try:
+        CATALOG_CACHE.pop(shop_url, None)
+        cat = get_catalog(shop_url)
+        platform = cat.get("platform") or ""
+        products = len(cat.get("products") or [])
+    except Exception as e:
+        warnings.append("Catalogue illisible (%s)." % str(e)[:80])
+    if not products:
+        warnings.append("Aucun produit lu : n'envoie pas cette démo avant d'avoir vérifié le site "
+                        "(boutique non Shopify/WooCommerce, ou catalogue protégé).")
+
+    return {
+        "token": token, "business_name": name, "shop_url": shop_url,
+        "products": products, "platform": platform,
+        "color": cfg.get("color"), "mode": cfg.get("mode"),
+        "demo_url": _demo_link(token, name),
+        "admin_url": PUBLIC_BASE_URL + "/admin?token=" + token,
+        "admin_password": password,
+        "warnings": warnings,
+    }
+
+
+@app.get("/superadmin/demos")
+def list_demos(superadmin_password: str, db: Session = Depends(get_db)):
+    """Toutes les boutiques (demos et clients), les plus recentes d'abord."""
+    if superadmin_password != SUPERADMIN_PASSWORD:
+        raise HTTPException(status_code=401)
+    out = []
+    for c in db.query(Client).order_by(Client.created_at.desc().nullslast()).all():
+        cfg = get_widget_config(c.token, db)
+        out.append({"token": c.token, "business_name": c.business_name,
+                    "shop_url": get_shop_url(c.token, db) or None,
+                    "is_demo": cfg.get("demo") == "1",
+                    "created": to_local(c.created_at).strftime("%d/%m/%Y") if c.created_at else "",
+                    "color": cfg.get("color") or "",
+                    "demo_url": _demo_link(c.token, c.business_name or "")})
+    return out
+
+
 # ── Dashboard Admin ───────────────────────────────────────────────────────────
 # Le dashboard client est dans templates/admin.html (une page par client,
 # habillee automatiquement aux couleurs de sa boutique).

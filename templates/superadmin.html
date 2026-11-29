@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Replai · Démos</title>
+<style>
+  :root{--bg:#0b0a14;--card:#15131f;--line:#2a2738;--ink:#f1f0f7;--muted:#9a97ad;--acc:#6366f1;--acc2:#a855f7;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,Segoe UI,Roboto,Arial,sans-serif}
+  .wrap{max-width:880px;margin:0 auto;padding:28px 16px 80px}
+  header{display:flex;align-items:center;gap:10px;margin-bottom:22px}
+  .logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;font-weight:700}
+  h1{font-size:20px;margin:0}
+  .sub{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:18px}
+  h2{font-size:16px;margin:0 0 14px}
+  label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
+  input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0e18;color:var(--ink);font-size:15px}
+  input:focus{outline:none;border-color:var(--acc)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:640px){.row{grid-template-columns:1fr}}
+  button{cursor:pointer;border:0;border-radius:10px;padding:11px 18px;font-weight:600;font-size:14px;color:#fff;background:linear-gradient(90deg,var(--acc),var(--acc2))}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink);padding:7px 12px;font-weight:500;font-size:13px}
+  button:disabled{opacity:.5;cursor:wait}
+  .actions{margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .msg{font-size:13px;color:var(--muted)}
+  .err{color:var(--bad)}
+  .hidden{display:none}
+  .stat{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 12px}
+  .stat div{font-size:13px;color:var(--muted)}
+  .stat b{display:block;font-size:20px;color:var(--ink)}
+  .swatch{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;border:1px solid var(--line);margin-right:6px}
+  .warn{background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.4);color:#fcd34d;border-radius:10px;padding:10px 12px;font-size:13px;margin:8px 0}
+  .linkbox{display:flex;gap:8px;align-items:center;margin:6px 0}
+  .linkbox code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#0f0e18;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
+  textarea{width:100%;min-height:150px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0e18;color:var(--ink);font-family:inherit;font-size:14px;line-height:1.5;resize:vertical}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+  th{color:var(--muted);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .tag{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .tag.client{border-color:rgba(34,197,94,.5);color:#86efac}
+  .muted{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">R</div>
+    <div><h1>Démos Replai</h1><div class="sub">Outil interne · créer une démo en quelques secondes</div></div>
+  </header>
+
+  <!-- Connexion -->
+  <div class="card" id="loginCard">
+    <h2>Connexion</h2>
+    <label for="pw">Mot de passe superadmin</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <div class="actions"><button id="loginBtn">Se connecter</button><span class="msg" id="loginMsg"></span></div>
+  </div>
+
+  <div id="app" class="hidden">
+    <!-- Nouvelle demo -->
+    <div class="card">
+      <h2>Nouvelle démo</h2>
+      <div class="row">
+        <div><label for="name">Nom de la marque</label><input id="name" placeholder="Dreamer"></div>
+        <div><label for="url">Adresse de la boutique</label><input id="url" placeholder="dreamer.fr"></div>
+      </div>
+      <label for="alert">Email qui reçoit les alertes si le prospect laisse ses coordonnées en testant</label>
+      <input id="alert" value="contact@aireply.fr">
+      <div class="actions"><button id="createBtn">Créer la démo</button><span class="msg" id="createMsg"></span></div>
+    </div>
+
+    <!-- Resultat -->
+    <div class="card hidden" id="result">
+      <h2 id="resTitle">Démo prête</h2>
+      <div class="stat">
+        <div><b id="resProducts">0</b>produits lus</div>
+        <div><b id="resColor">—</b>couleur du widget</div>
+        <div><b id="resPlatform">—</b>plateforme</div>
+      </div>
+      <div id="resWarnings"></div>
+      <label>Lien de la démo à envoyer</label>
+      <div class="linkbox"><code id="resLink"></code><button class="ghost" data-copy="resLink">Copier</button><button class="ghost" id="openLink">Ouvrir</button></div>
+      <label>Tableau de bord du prospect (pour toi)</label>
+      <div class="linkbox"><code id="resAdmin"></code><button class="ghost" data-copy="resAdmin">Copier</button></div>
+      <label>Mot de passe du tableau de bord</label>
+      <div class="linkbox"><code id="resPass"></code><button class="ghost" data-copy="resPass">Copier</button></div>
+      <label for="resMail">Message prêt à envoyer (modifiable)</label>
+      <textarea id="resMail"></textarea>
+      <div class="actions"><button class="ghost" data-copy="resMail">Copier le message</button></div>
+    </div>
+
+    <!-- Liste -->
+    <div class="card">
+      <h2>Toutes les démos et clients</h2>
+      <div class="msg" id="listMsg">Chargement…</div>
+      <table id="list" class="hidden"><thead><tr><th>Marque</th><th>Boutique</th><th>Créée</th><th></th></tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  let PW = "";
+  const $ = (id) => document.getElementById(id);
+
+  async function api(path, opts){
+    const r = await fetch(path, opts);
+    let data = null; try { data = await r.json(); } catch(e) {}
+    if(!r.ok){ throw new Error((data && data.detail) || ("Erreur " + r.status)); }
+    return data;
+  }
+
+  async function loadList(){
+    try{
+      const rows = await api("/superadmin/demos?superadmin_password=" + encodeURIComponent(PW));
+      const tb = document.querySelector("#list tbody"); tb.innerHTML = "";
+      rows.forEach(r => {
+        const tr = document.createElement("tr");
+        const host = (r.shop_url || "").replace(/^https?:\/\//, "");
+        tr.innerHTML =
+          "<td>" + (r.color ? "<span class='swatch' style='background:" + r.color + "'></span>" : "") +
+          esc(r.business_name || r.token) + " <span class='tag" + (r.is_demo ? "" : " client") + "'>" + (r.is_demo ? "démo" : "client") + "</span></td>" +
+          "<td class='muted'>" + esc(host || "—") + "</td>" +
+          "<td class='muted'>" + esc(r.created || "") + "</td>" +
+          "<td style='text-align:right;white-space:nowrap'></td>";
+        const td = tr.lastChild;
+        const copy = document.createElement("button"); copy.className = "ghost"; copy.textContent = "Copier le lien";
+        copy.onclick = () => copyText(r.demo_url, copy);
+        const open = document.createElement("button"); open.className = "ghost"; open.textContent = "Ouvrir"; open.style.marginLeft = "6px";
+        open.onclick = () => window.open(r.demo_url, "_blank", "noopener");
+        td.append(copy, open);
+        tb.appendChild(tr);
+      });
+      $("listMsg").textContent = rows.length ? "" : "Aucune démo pour l'instant.";
+      $("list").classList.toggle("hidden", !rows.length);
+    }catch(e){ $("listMsg").textContent = e.message; }
+  }
+
+  function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+  function copyText(text, btn){
+    const done = () => { if(btn){ const t = btn.textContent; btn.textContent = "Copié ✓"; setTimeout(() => btn.textContent = t, 1400); } };
+    if(navigator.clipboard){ navigator.clipboard.writeText(text).then(done, () => fallback(text, done)); } else { fallback(text, done); }
+  }
+  function fallback(text, done){
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch(e) {} ta.remove();
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-copy]"); if(!b) return;
+    const el = $(b.dataset.copy); copyText(el.value !== undefined && el.tagName === "TEXTAREA" ? el.value : el.textContent, b);
+  });
+
+  async function login(){
+    PW = $("pw").value;
+    $("loginMsg").textContent = "…"; $("loginMsg").className = "msg";
+    try{
+      await api("/superadmin/demos?superadmin_password=" + encodeURIComponent(PW));
+      $("loginCard").classList.add("hidden"); $("app").classList.remove("hidden");
+      loadList(); $("name").focus();
+    }catch(e){ $("loginMsg").textContent = "Mot de passe incorrect"; $("loginMsg").className = "msg err"; PW = ""; }
+  }
+  $("loginBtn").onclick = login;
+  $("pw").addEventListener("keydown", e => { if(e.key === "Enter") login(); });
+
+  async function create(){
+    const name = $("name").value.trim(), url = $("url").value.trim();
+    if(!name || !url){ $("createMsg").textContent = "Nom et adresse obligatoires"; $("createMsg").className = "msg err"; return; }
+    $("createBtn").disabled = true; $("createMsg").className = "msg";
+    $("createMsg").textContent = "Lecture du catalogue et des couleurs… (10 à 30 secondes)";
+    try{
+      const r = await api("/superadmin/create-demo", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({superadmin_password: PW, business_name: name, shop_url: url, alert_email: $("alert").value.trim()})});
+      $("resTitle").textContent = "Démo prête : " + r.business_name;
+      $("resProducts").textContent = r.products;
+      $("resColor").innerHTML = r.color ? "<span class='swatch' style='background:" + esc(r.color) + "'></span>" + esc(r.color) : "défaut";
+      $("resPlatform").textContent = r.platform || "—";
+      $("resWarnings").innerHTML = (r.warnings || []).map(w => "<div class='warn'>" + esc(w) + "</div>").join("");
+      $("resLink").textContent = r.demo_url;
+      $("resAdmin").textContent = r.admin_url;
+      $("resPass").textContent = r.admin_password;
+      $("openLink").onclick = () => window.open(r.demo_url, "_blank", "noopener");
+      $("resMail").value =
+        "Bonjour,\n\nJ'ai préparé pour " + r.business_name + " une démo de l'assistant Replai, déjà branché sur votre catalogue (produits, prix, stocks par taille) :\n\n" +
+        r.demo_url + "\n\nVous pouvez le tester comme le ferait un de vos clients : tailles, livraison, retours… Il répond 24h/24 et vous transmet les demandes de rappel.\n\n" +
+        "Je reste disponible pour en parler 10 minutes quand vous voulez.\n\nBonne journée,\nGianluca\nReplai · aireply.fr";
+      $("result").classList.remove("hidden");
+      $("createMsg").textContent = "";
+      $("result").scrollIntoView({behavior:"smooth", block:"start"});
+      loadList();
+    }catch(e){ $("createMsg").textContent = e.message; $("createMsg").className = "msg err"; }
+    $("createBtn").disabled = false;
+  }
+  $("createBtn").onclick = create;
+})();
+</script>
+</body>
+</html>
