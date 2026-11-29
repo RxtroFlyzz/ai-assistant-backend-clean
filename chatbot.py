@@ -116,6 +116,20 @@ MSG_ASKING    = "Parfait ! Il me faut juste un prénom et un numéro de téléph
 MSG_CONFIRMED = "Merci, c'est bien transmis ! L'équipe reprend contact très rapidement."
 MSG_DECLINED  = "Pas de problème ! Je reste disponible si besoin."
 
+
+def confirmed_message(contact_info: str, client_obj) -> str:
+    """Confirmation apres reception des coordonnees. Nomme la boutique et annonce le canal :
+    le visiteur qui laisse un email sait qu'une reponse de la boutique va arriver (et la
+    reconnait au lieu de l'ignorer ou de la classer en spam)."""
+    shop = ((client_obj.business_name or "").strip() if client_obj else "")[:60]
+    if EMAIL_RE.search(contact_info or ""):
+        who = shop if shop else "l'équipe"
+        return ("Merci, c'est bien transmis ! La réponse de %s arrivera par email très rapidement "
+                "(au cas où, un coup d'œil dans les courriers indésirables)." % who)
+    if shop:
+        return "Merci, c'est bien transmis ! L'équipe de %s reprend contact très rapidement." % shop
+    return MSG_CONFIRMED
+
 # Le parcours de rappel est pilote par l'IA (champ "contact" de sa reponse), plus par
 # des mots-cles : "comment marche votre assistant ?" ou "quelqu'un a deja achete ce
 # hoodie ?" recevaient "Souhaitez-vous etre contacte ?" au lieu d'une vraie reponse.
@@ -351,29 +365,55 @@ def send_human_email(conv_id: str, contact_info: str, client_obj: Client, contex
         asked = [m.strip() for m in (context or []) if m and m.strip() and not contains_contact_info(m)][-3:]
         asked_html = ""
         if asked:
-            asked_html = ("<p><strong>Sa demande :</strong></p><ul style='margin-top:0;color:#333'>"
+            asked_html = ("<p><strong>Demande :</strong></p><ul style='margin-top:0;color:#333'>"
                           + "".join("<li>" + html_lib.escape(m[:400]) + "</li>" for m in asked) + "</ul>")
+        shop = (client_obj.business_name or "").strip()
+        shop_html = html_lib.escape(shop)
+        visitor_email = EMAIL_RE.search(contact_info or "")
+        # Objet : si le visiteur a laisse un email, le commercant lui repond d'un clic et le
+        # client recoit "Re: <cet objet>". Il doit donc reconnaitre la boutique et sa question.
+        # Sujet = la derniere vraie question (pas un "oui" ou "ok" donne pour accepter le rappel)
+        useful = [m for m in asked if len(m) >= 12 and not YES_FAST.match(m) and not NO_FAST.match(m)]
+        topic = re.sub(r"\s+", " ", useful[-1]).strip() if useful else ""
+        if len(topic) > 60:
+            topic = topic[:57].rstrip() + "..."
+        if visitor_email:
+            subject = "Votre demande à " + (shop or "notre boutique")
+        else:
+            subject = "Client à rappeler" + (" - " + shop if shop else "")
+        if topic:
+            subject += " - " + topic
+        try:
+            from zoneinfo import ZoneInfo
+            when = datetime.now(ZoneInfo("Europe/Paris")).strftime("%d/%m/%Y à %H:%M")
+        except Exception:
+            when = datetime.now(timezone.utc).strftime("%d/%m/%Y à %H:%M (UTC)")
+        # Texte : aussi lisible par le client final, qui le voit cite sous la reponse.
+        intro = ("Demande envoyée depuis l'assistant du site" + (" " + shop_html if shop else "")
+                 + ", le " + when + ".")
+        tip = ("<p style='color:#666;font-size:13px'>Répondre à cet email écrit directement "
+               "à l'adresse ci-dessus.</p>") if visitor_email else \
+              "<p style='color:#666;font-size:13px'>Pas d'email laissé : à rappeler au numéro ci-dessus.</p>"
         params = {
             "from": MAIL_FROM,
             "to": [client_obj.client_email],
-            "subject": "Nouveau client à rappeler - " + client_obj.business_name,
+            "subject": subject.replace("\r", " ").replace("\n", " "),
             "html": (
-                "<div style='font-family:Arial,sans-serif;max-width:600px'>"
-                "<h2 style='color:#6366f1'>Nouveau client à rappeler</h2>"
-                "<p><strong>Business :</strong> " + html_lib.escape(client_obj.business_name or "") + "</p>"
-                "<p><strong>Conversation :</strong> " + conv_id[:8] + "</p>"
+                "<div style='font-family:Arial,sans-serif;max-width:600px;color:#222'>"
+                "<h2 style='color:#4f46e5;font-size:20px'>" + (("Votre demande à " + shop_html) if (visitor_email and shop) else ("Votre demande" if visitor_email else "Client à rappeler")) + "</h2>"
+                "<p style='color:#555'>" + intro + "</p>"
+                + asked_html +
                 "<p><strong>Coordonnées :</strong> "
-                "<span style='color:#4f8eff;font-weight:bold;font-size:16px'>"
+                "<span style='color:#4f46e5;font-weight:bold;font-size:16px'>"
                 + html_lib.escape(contact_info) +
                 "</span></p>"
-                + asked_html +
-                "<p>Recontactez ce client rapidement !</p>"
+                + tip +
                 "<hr style='border:none;border-top:1px solid #eee'>"
-                "<p style='color:#888;font-size:12px'>Replai · assistant IA pour boutiques en ligne</p>"
+                "<p style='color:#999;font-size:12px'>Message transmis par l'assistant du site"
+                + (" " + shop_html if shop else "") + " · réf. " + conv_id[:8] + "</p>"
                 "</div>"
             )
         }
-        visitor_email = EMAIL_RE.search(contact_info or "")
         if visitor_email:      # "Repondre" ecrit directement au visiteur
             params["reply_to"] = visitor_email.group(0).strip(".,;:!?")
         email = resend.Emails.send(params)
@@ -2224,7 +2264,7 @@ def chat(msg: ChatRequest, db: Session = Depends(get_db)):
             if c:
                 send_human_email(conv_id, msg.message, c, earlier_msgs)
             set_state(conv_id, STATE_DONE, db)
-            reply = translate_to_visitor_language(MSG_CONFIRMED, visitor_msgs, page_lang)
+            reply = translate_to_visitor_language(confirmed_message(msg.message, c), visitor_msgs, page_lang)
             save_message(conv_id, "assistant", reply, db)
             return bot_reply(reply, conv_id, True)
         label = classify_reply(msg.message, "asking")
@@ -2256,7 +2296,7 @@ def chat(msg: ChatRequest, db: Session = Depends(get_db)):
         if c:
             send_human_email(conv_id, msg.message, c, earlier_msgs)
         set_state(conv_id, STATE_DONE, db)
-        reply = translate_to_visitor_language(MSG_CONFIRMED, visitor_msgs, page_lang)
+        reply = translate_to_visitor_language(confirmed_message(msg.message, c), visitor_msgs, page_lang)
         save_message(conv_id, "assistant", reply, db)
         return bot_reply(reply, conv_id, True)
 
