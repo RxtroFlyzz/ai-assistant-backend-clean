@@ -1,6 +1,6 @@
 # Replai : carte du projet pour Claude
 
-Lis ce fichier en premier. Il évite de relire tout le dépôt à chaque session.
+Lis ce fichier en premier, puis `NAPKIN.md` (les erreurs déjà faites, à ne pas refaire). Il évite de relire tout le dépôt à chaque session.
 Mets-le à jour quand tu changes la structure du projet (nouveau fichier, nouvelle route, nouvelle table).
 
 ## Le produit
