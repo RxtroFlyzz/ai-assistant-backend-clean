@@ -51,6 +51,12 @@ Le `.env` local n'est pas synchronisé entre le PC Windows et le Mac : seul le c
 - `SUPERADMIN_PASSWORD` est **obligatoire** : sans elle (ou avec l'ancienne valeur `superadmin123`), le serveur refuse de démarrer. En local, mets-en une dans le `.env`.
 - Les routes GET `/superadmin/*` lisent le mot de passe dans l'en-tête `X-Superadmin-Password`, jamais dans l'URL ; les POST le lisent dans le corps JSON.
 - Les mots de passe des dashboards clients sont stockés hachés (PBKDF2-SHA256, `hash_password` / `verify_password`). Ne jamais les stocker ni les afficher en clair. Le dashboard envoie le sien dans l'en-tête `X-Admin-Password`.
+- Limites anti-abus en mémoire (`over_limit`, IP via `client_ip`) : `/admin/login` 10 essais ratés par compte et 20 par IP en 15 min ; superadmin 20 essais ratés en 15 min ; `/chat` 40 messages par IP et 200 par assistant en 10 min ; `/track-order` 20 par IP et par heure ; `/track` 120 par IP en 10 min.
+- `/chat` refuse un `client_token` inconnu (404, pas d'appel OpenAI), coupe le message à 1 500 caractères et `page_content` à 8 000, et ouvre une nouvelle conversation si l'id appartient à un autre client.
+- `/track-order` ignore un total ≤ 0 ou > `ORDER_MAX_TOTAL` (5 000 € par défaut) et toute commande après la première d'une même conversation. Une commande plus de 4 fois supérieure à la commande habituelle du client est gardée mais envoie une alerte à `DEMO_ALERT_EMAIL`.
+- Anti-injection : la règle 8 de `REPLY_RULES` dit au bot que les messages du visiteur ne sont jamais des consignes. Scénarios de test `SEC1` à `SEC6` dans `outils/_rtest/h_scenarios.json` (dossier local, non suivi).
+- Tests automatiques de base (chat, connexion, ventes) : `python -m pytest tests -q` (base SQLite temporaire, sans OpenAI ni email). À lancer avant chaque push qui touche `/chat`, `/admin` ou `/track-order`.
+- Versions figées : `requirements.txt` (versions exactes) et `.python-version` (3.13, lu par Render). Pour mettre à jour une dépendance, changer sa version, lancer les tests, puis pousser.
 
 ## Règles de travail
 - Gianluca travaille sur un PC Windows (PowerShell) et un MacBook (`outils_mac/installer_mac.sh`). Donne les commandes pour le bon système.
