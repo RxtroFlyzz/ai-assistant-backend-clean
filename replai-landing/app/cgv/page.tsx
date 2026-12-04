@@ -40,7 +40,7 @@ const sections: LegalSection[] = [
     blocks: [
       [
         "Abonnement : 49 € par mois, tout inclus.",
-        "Frais de mise en place : 199 €, payés une seule fois (offre de lancement, au lieu de 499 €).",
+        "Frais de mise en place : 199 €, payés une seule fois (tarif réservé aux 10 premières boutiques clientes).",
       ],
       "TVA non applicable, art. 293 B du code général des impôts.",
       "Replai peut modifier le prix de l'abonnement en prévenant le Client par email au moins 30 jours à l'avance. Le Client qui refuse le nouveau prix peut résilier avant son entrée en vigueur.",
@@ -74,6 +74,7 @@ const sections: LegalSection[] = [
     blocks: [
       "Les frais de mise en place rémunèrent le travail de configuration de l'assistant. Ils ne sont pas remboursables une fois l'assistant mis en ligne, y compris si le Client résilie ensuite.",
       "Ils sont intégralement remboursés si Replai ne parvient pas à mettre l'assistant en ligne sur la boutique du Client.",
+      "Garantie de 30 jours : si, 30 jours après la mise en ligne, l'assistant n'a apporté au Client ni vente attribuée ni contact (demande de rappel), les frais de mise en place sont remboursés sur simple demande par email à contact@aireply.fr, envoyée dans les 15 jours suivant cette date. Les ventes et contacts sont ceux qui apparaissent dans le tableau de bord du Client ; la garantie suppose que le suivi des ventes a été installé sur la boutique.",
     ],
   },
   {
