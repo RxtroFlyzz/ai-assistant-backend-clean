@@ -740,7 +740,9 @@
   }
 
   var showDone = false;
+  var lastLeads = [];
   function renderLeads(leads) {
+    lastLeads = leads || [];
     var open = leads.filter(function (l) { return !l.handled; });
     var done = leads.filter(function (l) { return l.handled; });
     $("leadsHint").textContent = done.length ? plural(done.length, "traité", "traités") : "";
@@ -782,7 +784,11 @@
   }
   function setHandled(id, v) {
     api("/admin/conversations/" + encodeURIComponent(id) + "/handled", { method: "POST", body: JSON.stringify({ handled: v }) })
-      .then(function () { loadAll(); if (activeId === id) openConv(id); });
+      .then(function () {
+        convs.concat(lastLeads).forEach(function (c) { if (c.id === id) c.handled = v; });
+        if (activeId === id) openConv(id);
+        loadAll();
+      });
   }
 
   function svgBars(values, opts) {
@@ -847,10 +853,25 @@
   }
 
   // ── Conversations ───────────────────────────────────────────────────────
-  function loadConvs() {
-    api("/admin/conversations").then(function (data) { convs = data; renderConvList(); }).catch(function () {});
+  // Les conversations arrivent par pages de 50 ; la recherche se fait sur le serveur (toutes les conversations)
+  var PAGE = 50, convsMore = false, convsLoading = false, searchTimer = null;
+  function loadConvs(more) {
+    if (convsLoading) return;
+    convsLoading = true;
+    if (!more) { convs = []; $("citems").innerHTML = "<div class='empty'>Chargement…</div>"; }
+    var q = $("search").value.trim();
+    api("/admin/conversations?limit=" + PAGE + "&offset=" + convs.length + (q ? "&q=" + encodeURIComponent(q) : ""))
+      .then(function (data) {
+        convs = convs.concat(data); convsMore = data.length === PAGE; convsLoading = false; renderConvList();
+      }).catch(function () {
+        convsLoading = false;
+        if (!convs.length) $("citems").innerHTML = "<div class='empty'>Impossible de charger les conversations. Réessayez dans un instant.</div>";
+      });
   }
-  $("search").oninput = renderConvList;
+  $("search").oninput = function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () { loadConvs(false); }, 300);
+  };
   document.querySelectorAll(".chip[data-filter]").forEach(function (c) {
     c.onclick = function () {
       filter = c.getAttribute("data-filter");
@@ -859,15 +880,18 @@
     };
   });
   function renderConvList() {
-    var q = $("search").value.trim().toLowerCase();
+    var q = $("search").value.trim();
     var list = convs.filter(function (c) {
       if (!c.message_count) return false;
       if (filter === "leads" && !c.needs_human) return false;
-      if (!q) return true;
-      return ((c.preview || "") + " " + (c.contact_info || "")).toLowerCase().indexOf(q) >= 0;
+      return true;
     });
     var box = $("citems");
-    if (!list.length) { box.innerHTML = "<div class='empty'>Aucune conversation</div>"; return; }
+    if (!list.length && !convsMore) {
+      box.innerHTML = "<div class='empty'>" + (q ? "Aucune conversation ne contient « " + esc(q) + " »."
+        : filter === "leads" ? "Aucun client à rappeler." : "Aucune conversation pour l'instant. Elles apparaîtront ici dès qu'un visiteur écrira à l'assistant.") + "</div>";
+      return;
+    }
     box.innerHTML = list.map(function (c) {
       var badge = c.needs_human ? (c.handled ? "<span class='pill ok'>Traité</span>" : "<span class='pill warn'>À rappeler</span>") : "";
       return "<div class='ci" + (c.id === activeId ? " active" : "") + "' data-id='" + esc(c.id) + "'>"
@@ -875,17 +899,23 @@
         + "<div class='ci-prev'>" + esc(c.preview || "Conversation") + "</div>"
         + "<div class='ci-meta'>" + plural(c.message_count, "message", "messages") + (c.contact_info ? " · " + esc(c.contact_info) : "") + "</div>"
         + "</div>";
-    }).join("");
+    }).join("") + (convsMore ? "<div style='padding:12px;text-align:center'><button class='link-btn' id='moreConvs'>Afficher plus</button></div>" : "");
     box.querySelectorAll(".ci").forEach(function (el) {
       el.onclick = function () { openConv(el.getAttribute("data-id")); };
     });
+    var more = $("moreConvs");
+    if (more) more.onclick = function () { more.textContent = "Chargement…"; loadConvs(true); };
   }
   function openConv(id) {
     showTab("conversations");
     activeId = id;
     renderConvList();
     $("convs").classList.add("detail");
-    var meta = convs.filter(function (c) { return c.id === id; })[0] || {};
+    var meta = convs.filter(function (c) { return c.id === id; })[0];
+    if (!meta) {   // conversation pas encore chargee dans la liste (ouverte depuis "Clients a rappeler")
+      var l = lastLeads.filter(function (x) { return x.id === id; })[0];
+      meta = l ? { created_at: l.created_at, contact_info: l.contact, needs_human: true, handled: l.handled } : {};
+    }
     var view = $("cview");
     view.innerHTML = "<div class='empty' style='margin:auto'>Chargement…</div>";
     api("/admin/conversations/" + encodeURIComponent(id)).then(function (msgs) {

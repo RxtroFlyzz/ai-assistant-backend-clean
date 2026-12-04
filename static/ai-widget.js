@@ -821,8 +821,11 @@
     return text.replace(box.innerText || "", "").slice(0, 6000);
   }
 
+  // Un seul message a la fois : evite le double envoi (double Entree, double clic)
+  var sending = false;
   function sendMessage(text) {
-    if (!text.trim()) return;
+    if (!text.trim() || sending) return;
+    sending = true;
     addMsg("user", text);
     showTyping();
     fetch(API_URL, {
@@ -840,11 +843,13 @@
       if (!res.ok) throw new Error("Erreur");
       return res.json();
     }).then(function(data) {
+      sending = false;
       state.c = data.conversation_id; persist();
       hideTyping();
       addMsg("bot", data.reply, true, false, data.products);
       tagShopifyCart();
     }).catch(function() {
+      sending = false;
       hideTyping();
       addMsg("bot", T("error"), false);
     });
@@ -854,7 +859,7 @@
   document.getElementById("rpl-close").onclick = function() { setOpen(false); };
 
   input.addEventListener("keydown", function(e) {
-    if (e.key === "Enter" && input.value.trim()) {
+    if (e.key === "Enter" && !e.isComposing && !sending && input.value.trim()) {
       var text = input.value.trim(); input.value = "";
       sendMessage(text);
     }

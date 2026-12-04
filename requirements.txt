@@ -8,3 +8,4 @@ resend==2.56.3
 psycopg2-binary==2.9.13
 httpx==0.29.0
 tzdata==2026.6
+sentry-sdk==2.77.0

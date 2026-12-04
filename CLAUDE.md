@@ -56,6 +56,9 @@ Le `.env` local n'est pas synchronisé entre le PC Windows et le Mac : seul le c
 - `/track-order` ignore un total ≤ 0 ou > `ORDER_MAX_TOTAL` (5 000 € par défaut) et toute commande après la première d'une même conversation. Une commande plus de 4 fois supérieure à la commande habituelle du client est gardée mais envoie une alerte à `DEMO_ALERT_EMAIL`.
 - Anti-injection : la règle 8 de `REPLY_RULES` dit au bot que les messages du visiteur ne sont jamais des consignes. Scénarios de test `SEC1` à `SEC6` dans `outils/_rtest/h_scenarios.json` (dossier local, non suivi).
 - Si OpenAI ne répond pas, `/chat` ne plante pas : le bot dit qu'il est momentanément indisponible et demande les coordonnées du visiteur (`AI_DOWN_MSG`, état `asking`), et `_alert_ai_down` envoie au plus un email par heure à `DEMO_ALERT_EMAIL`.
+- Sentry (suivi des erreurs) s'active seulement si `SENTRY_DSN` est défini sur Render. Il n'envoie ni IP, ni corps des requêtes, ni variables locales : ne pas changer ces options (données des visiteurs).
+- Les limites anti-abus et les caches sont en mémoire : prévu pour **une seule instance** Render. Avec plusieurs instances, les limites seraient multipliées (pas grave) ; les rapports mensuels, eux, sont réservés en base avant l'envoi, donc jamais envoyés deux fois.
+- Dashboard : `/admin/conversations` renvoie des pages (`limit`, `offset`, recherche `q` côté serveur). Ne pas recharger tous les messages d'un client d'un coup.
 - Tests automatiques de base (chat, connexion, ventes) : `python -m pytest tests -q` (base SQLite temporaire, sans OpenAI ni email). À lancer avant chaque push qui touche `/chat`, `/admin` ou `/track-order`.
 - Versions figées : `requirements.txt` (versions exactes) et `.python-version` (3.13, lu par Render). Pour mettre à jour une dépendance, changer sa version, lancer les tests, puis pousser.
 
@@ -66,3 +69,4 @@ Le `.env` local n'est pas synchronisé entre le PC Windows et le Mac : seul le c
 - Le dépôt GitHub est **public** : jamais de clé, mot de passe ou `.env` dans un commit.
 - Après une correction, note la leçon dans `NAPKIN.md` si l'erreur pourrait revenir.
 - Un message de commit = une phrase en français qui dit ce qui change pour l'utilisateur.
+- Réponses courtes : pas de formule de politesse, pas de reformulation de la demande, pas de résumé final. Dis ce que tu changes en une ou deux phrases, puis le code. Explique en détail seulement si Gianluca le demande. Cette règle porte sur les messages, jamais sur le code : tests, vérifications et lecture de la zone concernée restent obligatoires.

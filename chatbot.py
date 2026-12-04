@@ -138,6 +138,15 @@ def verify_password(password: str, stored: Optional[str]) -> bool:
     calc = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(iterations)).hex()
     return hmac.compare_digest(calc, digest)
 
+# Suivi des erreurs (Sentry, plan gratuit) : actif seulement si SENTRY_DSN est defini (Render).
+# Aucune donnee de visiteur envoyee : ni IP, ni corps des requetes (messages), ni variables locales.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "")
+if SENTRY_DSN:
+    import sentry_sdk
+    sentry_sdk.init(dsn=SENTRY_DSN, send_default_pii=False, max_request_body_size="never",
+                    include_local_variables=False, traces_sample_rate=0,
+                    environment=os.getenv("SENTRY_ENV", "production"))
+
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
@@ -155,6 +164,11 @@ MIGRATIONS = [
     ("clients.shop_url",    "ALTER TABLE clients ADD COLUMN shop_url VARCHAR"),
     ("clients.widget_config", "ALTER TABLE clients ADD COLUMN widget_config TEXT"),
     ("conversations.handled", "ALTER TABLE conversations ADD COLUMN handled BOOLEAN DEFAULT FALSE"),
+    # Index : le dashboard et le chat cherchent toujours par client et par conversation
+    ("index conversations.client_token",
+     "CREATE INDEX IF NOT EXISTS ix_conversations_client_token ON conversations (client_token)"),
+    ("index messages.conversation_id",
+     "CREATE INDEX IF NOT EXISTS ix_messages_conversation_id ON messages (conversation_id)"),
 ]
 
 def run_migrations():
@@ -1798,13 +1812,25 @@ def admin_login(data: dict, request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/admin/conversations")
-def admin_conversations(client_token: str, request: Request, db: Session = Depends(get_db)):
+def admin_conversations(client_token: str, request: Request, limit: int = 50, offset: int = 0, q: str = "",
+                        db: Session = Depends(get_db)):
+    """Une page de conversations (les plus recentes d'abord), seulement celles qui ont des messages.
+    q : recherche dans les messages (mot, numero, email)."""
     check_admin(client_token, request.headers.get("X-Admin-Password", ""), db)
+    limit = max(1, min(int(limit), 200))
+    with_msgs = db.query(MessageModel.conversation_id)
+    q = (q or "").strip()[:100]
+    if q:
+        with_msgs = with_msgs.filter(MessageModel.content.ilike("%" + q.replace("%", "").replace("_", "") + "%"))
     convs = db.query(Conversation).filter(
-        Conversation.client_token == client_token
-    ).order_by(Conversation.created_at.desc()).all()
+        Conversation.client_token == client_token, Conversation.id.in_(with_msgs)
+    ).order_by(Conversation.created_at.desc()).offset(max(0, int(offset))).limit(limit).all()
     states = conversation_rows(client_token, db)
-    by_conv = messages_by_conversation(client_token, db)
+    by_conv = {}
+    if convs:
+        for m in db.query(MessageModel).filter(MessageModel.conversation_id.in_([cv.id for cv in convs])
+                                               ).order_by(MessageModel.created_at).all():
+            by_conv.setdefault(m.conversation_id, []).append(m)
     result = []
     for conv in convs:
         msgs = by_conv.get(conv.id, [])
@@ -2399,6 +2425,14 @@ def send_monthly_report(c: Client, year: int, month: int, db: Session, force: bo
     s = period_summary(c.token, db, start, end)
     if not s["conversations"] and not force:
         return "aucune conversation"
+    if not force:
+        # On reserve l'envoi avant d'envoyer : si deux serveurs tournent en meme temps, un seul envoie
+        try:
+            db.add(ReportLog(id=log_id))
+            db.commit()
+        except Exception:
+            db.rollback()
+            return "deja envoye"
     brand = client_brand(c, db)
     label = MONTHS_FR_ACC[month - 1] + " " + str(year)
     v = s["value"]
@@ -2417,6 +2451,9 @@ def send_monthly_report(c: Client, year: int, month: int, db: Session, force: bo
         })
     except Exception as e:
         print("REPORT EMAIL ERROR:", c.token, e)
+        if not force:   # liberer la reservation pour reessayer a la prochaine heure
+            db.query(ReportLog).filter(ReportLog.id == log_id).delete()
+            db.commit()
         return "erreur : %s" % e
     if not db.query(ReportLog).filter(ReportLog.id == log_id).first():
         db.add(ReportLog(id=log_id))

@@ -152,3 +152,36 @@ def test_openai_en_panne_propose_de_laisser_ses_coordonnees(monkeypatch):
     r2 = chat("Marie 0612345678", conv=conv, ip="10.0.5.1")       # le visiteur laisse son numero
     assert r2.status_code == 200
     assert any(m["to"] == ["test@example.com"] for m in SENT)    # la boutique recoit la demande
+
+
+# ── Dashboard : pages de conversations et recherche ──
+def test_dashboard_conversations_par_pages_et_recherche():
+    token = "page_" + uuid.uuid4().hex[:6]
+    db = chatbot.SessionLocal()
+    db.add(chatbot.Client(token=token, business_name="Pages", admin_password=chatbot.hash_password(PWD)))
+    db.commit(); db.close()
+    for i in range(7):
+        chat("question numero %d" % i, token=token, ip="10.0.6.%d" % i)
+    chat("mon numero 0611223344", token=token, ip="10.0.6.99")
+    h = {"X-Admin-Password": PWD}
+    p1 = api.get("/admin/conversations?client_token=%s&limit=5" % token, headers=h).json()
+    p2 = api.get("/admin/conversations?client_token=%s&limit=5&offset=5" % token, headers=h).json()
+    assert len(p1) == 5 and len(p2) == 3
+    assert not {c["id"] for c in p1} & {c["id"] for c in p2}
+    found = api.get("/admin/conversations?client_token=%s&q=0611223344" % token, headers=h).json()
+    assert len(found) == 1
+
+
+# ── Rapport mensuel : jamais envoye deux fois ──
+def test_rapport_mensuel_envoye_une_seule_fois(monkeypatch):
+    token = "rap_" + uuid.uuid4().hex[:6]
+    db = chatbot.SessionLocal()
+    db.add(chatbot.Client(token=token, business_name="Rapport", admin_password="x", client_email="r@example.com"))
+    db.commit()
+    monkeypatch.setattr(chatbot, "period_summary", lambda *a: {"conversations": 3, "after_hours": 1, "leads": 0,
+        "visitor_messages": 5, "value": {"orders": 0, "revenue": 0, "currency": "EUR", "product_clicks": 0, "add_to_cart": 0}})
+    c = db.query(chatbot.Client).filter(chatbot.Client.token == token).first()
+    assert chatbot.send_monthly_report(c, 2026, 11, db) == "envoye"
+    assert chatbot.send_monthly_report(c, 2026, 11, db) == "deja envoye"
+    assert sum(1 for m in SENT if m["to"] == ["r@example.com"]) == 1
+    db.close()
