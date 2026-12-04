@@ -115,7 +115,7 @@
 
   async function loadList(){
     try{
-      const rows = await api("/superadmin/demos?superadmin_password=" + encodeURIComponent(PW));
+      const rows = await api("/superadmin/demos", {headers: {"X-Superadmin-Password": PW}});
       const tb = document.querySelector("#list tbody"); tb.innerHTML = "";
       rows.forEach(r => {
         const tr = document.createElement("tr");
@@ -158,7 +158,7 @@
     PW = $("pw").value;
     $("loginMsg").textContent = "…"; $("loginMsg").className = "msg";
     try{
-      await api("/superadmin/demos?superadmin_password=" + encodeURIComponent(PW));
+      await api("/superadmin/demos", {headers: {"X-Superadmin-Password": PW}});
       $("loginCard").classList.add("hidden"); $("app").classList.remove("hidden");
       loadList(); $("name").focus();
     }catch(e){ $("loginMsg").textContent = "Mot de passe incorrect"; $("loginMsg").className = "msg err"; PW = ""; }

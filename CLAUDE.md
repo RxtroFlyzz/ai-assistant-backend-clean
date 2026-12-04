@@ -47,6 +47,11 @@ Le widget à modifier est **uniquement** `static/ai-widget.js`.
 `DEMO_ALERT_EMAIL`, `DEMO_LEADS_TOKEN`, `RETENTION_DAYS`, `REPORTS_AUTO`.
 Le `.env` local n'est pas synchronisé entre le PC Windows et le Mac : seul le code passe par GitHub.
 
+## Sécurité
+- `SUPERADMIN_PASSWORD` est **obligatoire** : sans elle (ou avec l'ancienne valeur `superadmin123`), le serveur refuse de démarrer. En local, mets-en une dans le `.env`.
+- Les routes GET `/superadmin/*` lisent le mot de passe dans l'en-tête `X-Superadmin-Password`, jamais dans l'URL ; les POST le lisent dans le corps JSON.
+- Les mots de passe des dashboards clients sont stockés hachés (PBKDF2-SHA256, `hash_password` / `verify_password`). Ne jamais les stocker ni les afficher en clair. Le dashboard envoie le sien dans l'en-tête `X-Admin-Password`.
+
 ## Règles de travail
 - Gianluca travaille sur un PC Windows (PowerShell) et un MacBook (`outils_mac/installer_mac.sh`). Donne les commandes pour le bon système.
 - Avant de modifier `/chat` ou `build_reply_rules`, relis la zone concernée : les réponses du bot sont le produit.

@@ -13,6 +13,9 @@ import re
 import time
 import json
 import html as html_lib
+import hashlib
+import hmac
+import secrets
 import httpx
 import resend
 from datetime import datetime, timedelta, timezone
@@ -60,7 +63,49 @@ def llm_params(model: str, max_tokens: int = None) -> dict:
         params["max_completion_tokens"] = max_tokens + 40
     return params
 resend.api_key = os.getenv("RESEND_API_KEY")
-SUPERADMIN_PASSWORD = os.getenv("SUPERADMIN_PASSWORD", "superadmin123")
+# Pas de valeur par defaut : sans cette variable, le serveur refuse de demarrer
+# (une valeur connue de tous ouvrirait l'acces a tous les clients).
+SUPERADMIN_PASSWORD = os.getenv("SUPERADMIN_PASSWORD", "")
+if not SUPERADMIN_PASSWORD or SUPERADMIN_PASSWORD == "superadmin123":
+    raise RuntimeError("SUPERADMIN_PASSWORD manquant (ou encore l'ancienne valeur par defaut) : "
+                       "ajoute-le dans le .env en local et dans les variables Render.")
+
+
+def superadmin_ok(password: Optional[str]) -> bool:
+    return bool(password) and hmac.compare_digest(password.encode(), SUPERADMIN_PASSWORD.encode())
+
+
+def require_superadmin(request: Request):
+    """Routes GET du superadmin : le mot de passe passe dans l'en-tete X-Superadmin-Password,
+    jamais dans l'URL (une URL finit dans l'historique du navigateur et les logs)."""
+    if not superadmin_ok(request.headers.get("X-Superadmin-Password")):
+        raise HTTPException(status_code=401)
+
+
+# Mots de passe des tableaux de bord : stockes haches (PBKDF2-SHA256, bibliotheque standard).
+PWD_PREFIX = "pbkdf2_sha256$"
+PWD_ITERATIONS = 200_000
+_PWD_OK = {}    # (token, hash stocke, empreinte du mot de passe) -> verifie, evite de recalculer a chaque appel
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), PWD_ITERATIONS).hex()
+    return "%s%d$%s$%s" % (PWD_PREFIX, PWD_ITERATIONS, salt, digest)
+
+
+def is_hashed(stored: Optional[str]) -> bool:
+    return bool(stored) and stored.startswith(PWD_PREFIX)
+
+
+def verify_password(password: str, stored: Optional[str]) -> bool:
+    if not password or not stored:
+        return False
+    if not is_hashed(stored):     # ancien format (en clair), converti au prochain demarrage
+        return hmac.compare_digest(password.encode(), stored.encode())
+    _, iterations, salt, digest = stored.split("$", 3)
+    calc = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(iterations)).hex()
+    return hmac.compare_digest(calc, digest)
 
 app = FastAPI()
 app.add_middleware(
@@ -94,6 +139,29 @@ def run_migrations():
             pass  # colonne deja presente
 
 run_migrations()
+
+
+def hash_plain_passwords():
+    """Convertit une fois pour toutes les mots de passe encore stockes en clair."""
+    from database import SessionLocal as _S
+    db = _S()
+    try:
+        n = 0
+        for c in db.query(Client).all():
+            if c.admin_password and not is_hashed(c.admin_password):
+                c.admin_password = hash_password(c.admin_password)
+                n += 1
+        if n:
+            db.commit()
+            print("Mots de passe haches :", n)
+    except Exception as e:
+        db.rollback()
+        print("HASH PASSWORDS ERROR:", e)
+    finally:
+        db.close()
+
+
+hash_plain_passwords()
 
 
 def get_db():
@@ -1331,13 +1399,13 @@ class DetectThemeRequest(BaseModel):
 # ── Super-admin ───────────────────────────────────────────────────────────────
 @app.post("/superadmin/create-client")
 def create_client(req: CreateClientRequest, db: Session = Depends(get_db)):
-    if req.superadmin_password != SUPERADMIN_PASSWORD:
+    if not superadmin_ok(req.superadmin_password):
         raise HTTPException(status_code=401, detail="Non autorise")
     token = req.business_name.lower().replace(" ", "_") + "_" + str(uuid.uuid4())[:6]
     new_client = Client(
         token=token,
         business_name=req.business_name,
-        admin_password=req.admin_password,
+        admin_password=hash_password(req.admin_password),
         client_email=req.client_email
     )
     db.add(new_client)
@@ -1355,7 +1423,7 @@ def create_client(req: CreateClientRequest, db: Session = Depends(get_db)):
 
 @app.post("/superadmin/update-client")
 def update_client(req: UpdateClientRequest, db: Session = Depends(get_db)):
-    if req.superadmin_password != SUPERADMIN_PASSWORD:
+    if not superadmin_ok(req.superadmin_password):
         raise HTTPException(status_code=401, detail="Non autorise")
     c = db.query(Client).filter(Client.token == req.token).first()
     if not c:
@@ -1364,8 +1432,8 @@ def update_client(req: UpdateClientRequest, db: Session = Depends(get_db)):
         c.system_prompt = req.system_prompt
     if req.business_name is not None:
         c.business_name = req.business_name
-    if req.admin_password is not None:
-        c.admin_password = req.admin_password
+    if req.admin_password:
+        c.admin_password = hash_password(req.admin_password)
     if req.client_email is not None:
         c.client_email = req.client_email
     db.commit()
@@ -1392,7 +1460,7 @@ def update_client(req: UpdateClientRequest, db: Session = Depends(get_db)):
 @app.post("/superadmin/detect-theme")
 def detect_theme(req: DetectThemeRequest, db: Session = Depends(get_db)):
     """Lit la page d'accueil de la boutique et applique sa couleur au widget."""
-    if req.superadmin_password != SUPERADMIN_PASSWORD:
+    if not superadmin_ok(req.superadmin_password):
         raise HTTPException(status_code=401, detail="Non autorise")
     c = db.query(Client).filter(Client.token == req.token).first()
     if not c:
@@ -1432,20 +1500,18 @@ def widget_config(request: Request, token: str = "", db: Session = Depends(get_d
 
 
 @app.get("/superadmin/clients")
-def list_clients(superadmin_password: str, db: Session = Depends(get_db)):
-    if superadmin_password != SUPERADMIN_PASSWORD:
-        raise HTTPException(status_code=401)
+def list_clients(request: Request, db: Session = Depends(get_db)):
+    require_superadmin(request)
     return [{"token": c.token, "business_name": c.business_name, "client_email": c.client_email,
              "shop_url": get_shop_url(c.token, db) or None}
             for c in db.query(Client).all()]
 
 
 @app.get("/superadmin/catalog-preview")
-def catalog_preview(token: str, superadmin_password: str, refresh: bool = False,
+def catalog_preview(token: str, request: Request, refresh: bool = False,
                     db: Session = Depends(get_db)):
     """Montre exactement le catalogue que le bot recoit pour ce client."""
-    if superadmin_password != SUPERADMIN_PASSWORD:
-        raise HTTPException(status_code=401)
+    require_superadmin(request)
     shop_url = get_shop_url(token, db)
     if not shop_url:
         raise HTTPException(status_code=404, detail="Pas de shop_url pour ce client")
@@ -1503,7 +1569,7 @@ def superadmin_page():
 @app.post("/superadmin/create-demo")
 def create_demo(req: CreateDemoRequest, db: Session = Depends(get_db)):
     """Cree une demo complete en un appel : client, consignes, couleurs, catalogue."""
-    if req.superadmin_password != SUPERADMIN_PASSWORD:
+    if not superadmin_ok(req.superadmin_password):
         raise HTTPException(status_code=401, detail="Non autorise")
     name = (req.business_name or "").strip()[:60]
     shop_url = normalize_shop_url(req.shop_url or "")
@@ -1519,7 +1585,7 @@ def create_demo(req: CreateDemoRequest, db: Session = Depends(get_db)):
 
     token = _slug(name) + "_" + uuid.uuid4().hex[:6]
     password = uuid.uuid4().hex[:10]
-    c = Client(token=token, business_name=name, admin_password=password, client_email=alert)
+    c = Client(token=token, business_name=name, admin_password=hash_password(password), client_email=alert)
     c.system_prompt = DEMO_PROMPT.replace("{NAME}", name).replace("{URL}", shop_url)
     db.add(c)
     db.commit()
@@ -1562,10 +1628,9 @@ def create_demo(req: CreateDemoRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/superadmin/demos")
-def list_demos(superadmin_password: str, db: Session = Depends(get_db)):
+def list_demos(request: Request, db: Session = Depends(get_db)):
     """Toutes les boutiques (demos et clients), les plus recentes d'abord."""
-    if superadmin_password != SUPERADMIN_PASSWORD:
-        raise HTTPException(status_code=401)
+    require_superadmin(request)
     out = []
     for c in db.query(Client).order_by(Client.created_at.desc().nullslast()).all():
         cfg = get_widget_config(c.token, db)
@@ -1607,8 +1672,15 @@ def fmt_local(dt) -> str:
 
 def check_admin(client_token: str, password: str, db: Session) -> Client:
     c = db.query(Client).filter(Client.token == client_token).first()
-    if not c or not password or c.admin_password != password:
+    if not c or not password:
         raise HTTPException(status_code=401)
+    key = (c.token, c.admin_password, hashlib.sha256(password.encode()).hexdigest())
+    if key not in _PWD_OK:
+        if not verify_password(password, c.admin_password):
+            raise HTTPException(status_code=401)
+        if len(_PWD_OK) > 2000:
+            _PWD_OK.clear()
+        _PWD_OK[key] = True
     return c
 
 
@@ -2040,9 +2112,8 @@ PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://api.aireply.fr")
 
 
 @app.get("/superadmin/pixel-code")
-def pixel_code(token: str, superadmin_password: str):
-    if superadmin_password != SUPERADMIN_PASSWORD:
-        raise HTTPException(status_code=401)
+def pixel_code(token: str, request: Request):
+    require_superadmin(request)
     return PlainTextResponse(SHOPIFY_PIXEL_TEMPLATE % {"base": PUBLIC_BASE_URL, "token": token})
 
 
@@ -2295,7 +2366,7 @@ class SendReportsRequest(BaseModel):
 
 @app.post("/superadmin/send-reports")
 def send_reports(req: SendReportsRequest, db: Session = Depends(get_db)):
-    if req.superadmin_password != SUPERADMIN_PASSWORD:
+    if not superadmin_ok(req.superadmin_password):
         raise HTTPException(status_code=401, detail="Non autorise")
     if req.month and re.fullmatch(r"\d{4}-\d{2}", req.month):
         year, month = int(req.month[:4]), int(req.month[5:])
