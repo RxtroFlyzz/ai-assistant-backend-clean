@@ -2539,16 +2539,16 @@ def contact_human(req: ContactHumanRequest, db: Session = Depends(get_db)):
 
 @app.post("/chat")
 def chat(msg: ChatRequest, db: Session = Depends(get_db), request: Request = None):
-    # Abus : 40 messages par 10 minutes et par adresse IP (un vrai visiteur en envoie quelques-uns)
-    if request is not None and over_limit("chat:" + client_ip(request), 40, 600):
+    # Abus : 100 messages par 10 minutes et par adresse IP (large : plusieurs visiteurs peuvent partager une IP mobile)
+    if request is not None and over_limit("chat:" + client_ip(request), 100, 600):
         raise HTTPException(status_code=429, detail="Trop de messages, reessayez dans quelques minutes")
     client_token = msg.client_token or ""
     c = db.query(Client).filter(Client.token == client_token).first()
     if not c:
         # Sans client connu, pas d'appel a l'IA (sinon n'importe qui utilise notre cle OpenAI)
         raise HTTPException(status_code=404, detail="Assistant introuvable")
-    # Et 200 messages par 10 minutes pour un meme assistant, meme si les IP changent (budget OpenAI)
-    if request is not None and over_limit("chat-token:" + client_token, 200, 600):
+    # Et 300 messages par 10 minutes pour un meme assistant, meme si les IP changent (budget OpenAI)
+    if request is not None and over_limit("chat-token:" + client_token, 300, 600):
         raise HTTPException(status_code=429, detail="Trop de messages, reessayez dans quelques minutes")
     msg.message = (msg.message or "")[:1500]
     if msg.page_content:
@@ -2719,7 +2719,19 @@ def chat(msg: ChatRequest, db: Session = Depends(get_db), request: Request = Non
         % (lang_name, lang_name, lang_name)
     )})
 
-    reply, picks, contact_step = ask_assistant(messages_for_openai, shop_mode)
+    try:
+        reply, picks, contact_step = ask_assistant(messages_for_openai, shop_mode)
+    except Exception as e:
+        # OpenAI ne repond pas : le visiteur n'est pas perdu, on lui propose de laisser ses coordonnees
+        # (le parcours de rappel ne depend pas de l'IA) et Gianluca est prevenu (au plus 1 email par heure).
+        print("OPENAI ERROR:", repr(e)[:300])
+        _alert_ai_down(e)
+        done = state == STATE_DONE
+        reply = AI_DOWN_MSG[("done" if done else "ask", "fr" if reply_lang == "fr" else "en")]
+        if not done:
+            set_state(conv_id, STATE_ASKING, db)
+        save_message(conv_id, "assistant", reply, db)
+        return bot_reply(reply, conv_id, False)
 
     # L'IA indique elle-meme si elle vient de demander les coordonnees du visiteur
     # ou de proposer de transmettre sa demande : la suite du parcours est geree plus haut.
@@ -2814,6 +2826,31 @@ def build_reply_rules(shop_mode: bool, is_shop: bool = True) -> str:
              .replace("%VAGUE%", VAGUE_SHOP if is_shop else VAGUE_OTHER)
              .replace("%SCOPE%", SCOPE_SHOP if is_shop else SCOPE_OTHER))
     return rules + ("\n" + SHOP_RULES if shop_mode else PLAIN_FORMAT)
+
+
+AI_DOWN_MSG = {
+    ("ask", "fr"): "Je suis momentanément indisponible, désolé. Laissez-moi votre prénom et votre numéro de "
+                   "téléphone (ou votre email) : l'équipe vous recontacte rapidement.",
+    ("ask", "en"): "I'm temporarily unavailable, sorry. Leave your first name and your phone number (or email) "
+                   "and the team will get back to you shortly.",
+    ("done", "fr"): "Je suis momentanément indisponible, désolé. L'équipe a bien vos coordonnées et vous recontacte rapidement.",
+    ("done", "en"): "I'm temporarily unavailable, sorry. The team has your details and will get back to you shortly.",
+}
+
+
+def _alert_ai_down(error: Exception):
+    if over_limit("ai-down-alert", 1, 3600):
+        return
+    try:
+        resend.Emails.send({
+            "from": MAIL_FROM, "to": [DEMO_ALERT_EMAIL],
+            "subject": "Replai : OpenAI ne repond pas",
+            "html": "<p>Le bot n'arrive plus a joindre OpenAI. Les visiteurs voient un message qui leur propose de "
+                    "laisser leurs coordonnees.</p><p>Erreur : %s</p><p>A verifier : credits et limite de depense sur "
+                    "platform.openai.com, et status.openai.com.</p>" % html_lib.escape(repr(error)[:300]),
+        })
+    except Exception as e:
+        print("AI DOWN ALERT ERROR:", e)
 
 
 def ask_assistant(messages: list, shop_mode: bool):

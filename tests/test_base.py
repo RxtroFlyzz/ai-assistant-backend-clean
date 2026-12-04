@@ -69,7 +69,7 @@ def test_chat_coupe_les_messages_trop_longs():
 
 
 def test_chat_limite_par_ip():
-    codes = [chat(ip="10.0.0.9").status_code for _ in range(41)]
+    codes = [chat(ip="10.0.0.9").status_code for _ in range(101)]
     assert codes[-1] == 429 and codes[0] == 200
 
 
@@ -136,3 +136,19 @@ def test_commande_anormale_signalee():
     SENT.clear()
     assert order(conversation_avec_message(), "BIG-" + uuid.uuid4().hex[:4], 900) is True
     assert any("inhabituelle" in m["subject"] for m in SENT)
+
+
+# ── OpenAI en panne ──
+def test_openai_en_panne_propose_de_laisser_ses_coordonnees(monkeypatch):
+    def panne(messages, shop_mode):
+        raise RuntimeError("OpenAI indisponible")
+    monkeypatch.setattr(chatbot, "ask_assistant", panne)
+    r = chat("vous livrez en Belgique ?", ip="10.0.5.1")
+    assert r.status_code == 200
+    assert "indisponible" in r.json()["reply"]
+    assert any("OpenAI" in m["subject"] for m in SENT)          # Gianluca est prevenu
+    conv = r.json()["conversation_id"]
+    SENT.clear()
+    r2 = chat("Marie 0612345678", conv=conv, ip="10.0.5.1")       # le visiteur laisse son numero
+    assert r2.status_code == 200
+    assert any(m["to"] == ["test@example.com"] for m in SENT)    # la boutique recoit la demande
